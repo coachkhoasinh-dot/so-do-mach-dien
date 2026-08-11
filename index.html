@@ -1,0 +1,883 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mô phỏng Sơ đồ Mạch điện Vật lý</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @keyframes current-flow { from { stroke-dashoffset: 12; } to { stroke-dashoffset: 0; } }
+        @keyframes current-flow-rev { from { stroke-dashoffset: 0; } to { stroke-dashoffset: 12; } }
+        .hide-scrollbar::-webkit-scrollbar { display: none; }
+        .hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        
+        /* Chống chọn chữ khi click đúp trên SVG */
+        svg text { user-select: none; }
+        .comp-group { cursor: pointer; }
+        
+        /* Hiệu ứng chuyển động cho thanh bên */
+        #left-sidebar, #right-sidebar { transition: width 0.3s ease-in-out; }
+    </style>
+</head>
+<body class="flex h-screen w-full bg-slate-200 font-sans text-slate-900 overflow-hidden relative" onkeydown="handleKeyDown(event)">
+
+    <!-- CỘT TRÁI - Thu gọn được -->
+    <div id="left-sidebar" class="relative flex-shrink-0 bg-slate-50 border-r border-slate-300 shadow-sm z-40 overflow-visible" style="width: 16rem;">
+        <div id="left-content" class="w-64 h-full flex flex-col hide-scrollbar transition-opacity duration-200 overflow-hidden">
+            <div class="p-4 bg-slate-800 text-white flex justify-between items-center whitespace-nowrap">
+                <h2 class="font-bold uppercase tracking-wider text-sm flex items-center gap-2"><span class="text-xl">✨</span> Công cụ</h2>
+                <button onclick="handleUndo()" id="btn-undo" class="text-xs bg-slate-700 hover:bg-slate-600 px-2 py-1 rounded disabled:opacity-50 opacity-50 cursor-not-allowed">
+                    ↩️ Hoàn tác
+                </button>
+            </div>
+            
+            <div class="p-3 grid grid-cols-2 gap-2 border-b border-slate-200 bg-white">
+                <button onclick="setTool('select')" id="btn-tool-select" class="py-2 px-1 rounded flex flex-col items-center gap-1 border-2 border-blue-500 bg-blue-50 text-blue-700">
+                    <span class="text-xl">👆</span> <span class="font-bold text-xs whitespace-nowrap">Chọn / Đo</span>
+                </button>
+                <button onclick="setTool('wire')" id="btn-tool-wire" class="py-2 px-1 rounded flex flex-col items-center gap-1 border-2 border-slate-100 hover:bg-slate-50 text-slate-600">
+                    <span class="text-xl">✏️</span> <span class="font-bold text-xs whitespace-nowrap">Vẽ dây điện</span>
+                </button>
+            </div>
+
+            <div class="p-4 text-xs text-slate-500 font-medium whitespace-nowrap">Kéo - Thả vào bảng vẽ:</div>
+            <div id="palette-container" class="flex-1 overflow-y-auto px-3 pb-3 space-y-2 hide-scrollbar">
+                <!-- Palette items injected via JS -->
+            </div>
+        </div>
+        <button onclick="toggleLeft()" class="absolute top-1/2 -translate-y-1/2 w-5 h-16 bg-slate-700 text-white flex items-center justify-center hover:bg-slate-800 shadow-md rounded-r-md border border-slate-600 cursor-pointer z-50" style="right: -20px;">
+            <span id="left-toggle-icon">◀</span>
+        </button>
+    </div>
+
+    <!-- VÙNG GIỮA: Canvas -->
+    <div class="flex-1 relative flex flex-col overflow-hidden">
+        
+        <!-- Nút Zoom -->
+        <div class="absolute bottom-6 right-6 flex items-center bg-white shadow-lg border border-slate-300 rounded-lg overflow-hidden z-30">
+            <button onclick="changeScale(-0.1)" class="px-4 py-2 hover:bg-slate-100 text-lg font-bold border-r border-slate-200 text-slate-700">-</button>
+            <span id="zoom-label" class="px-4 py-2 text-sm font-bold font-mono text-slate-700 bg-slate-50 min-w-[70px] text-center">100%</span>
+            <button onclick="changeScale(0.1)" class="px-4 py-2 hover:bg-slate-100 text-lg font-bold border-l border-slate-200 text-slate-700">+</button>
+        </div>
+
+        <div id="short-circuit-warning" class="hidden absolute top-4 left-1/2 -translate-x-1/2 bg-red-600 text-white px-6 py-2 rounded shadow-lg font-bold z-30 animate-pulse">
+            ⚠️ ĐOẢN MẠCH! Cường độ dòng điện quá lớn.
+        </div>
+
+        <div class="flex-1 overflow-auto relative" id="scroll-container">
+            <div class="m-auto flex flex-col items-center min-w-max min-h-max p-10 pr-20">
+                <div class="bg-white shadow-xl relative border border-slate-300">
+                    <svg 
+                        id="main-svg"
+                        class="touch-none select-none cursor-crosshair block" 
+                        style="touch-action: none;"
+                        ondragover="handleDragOver(event)" 
+                        ondrop="handleDrop(event)"
+                        ondragleave="handleDragLeave(event)"
+                    >
+                        <defs>
+                            <pattern id="dotGrid" x="40" y="40" width="100" height="100" patternUnits="userSpaceOnUse">
+                                <circle cx="0" cy="0" r="1.5" fill="#94a3b8" />
+                            </pattern>
+                        </defs>
+                        <rect width="100%" height="100%" fill="url(#dotGrid)" />
+                        <!-- Dynamic SVG Content -->
+                        <g id="svg-content"></g>
+                    </svg>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- CỘT PHẢI - Thu gọn được -->
+    <div id="right-sidebar" class="relative flex-shrink-0 bg-white border-l border-slate-300 shadow-sm z-40 overflow-visible" style="width: 18rem;">
+        <button onclick="toggleRight()" class="absolute top-1/2 -translate-y-1/2 w-5 h-16 bg-slate-700 text-white flex items-center justify-center hover:bg-slate-800 shadow-md rounded-l-md border border-slate-600 cursor-pointer z-50" style="left: -20px;">
+            <span id="right-toggle-icon">▶</span>
+        </button>
+        <div id="right-content" class="w-72 h-full flex flex-col hide-scrollbar transition-opacity duration-200 overflow-hidden">
+            <div class="p-4 bg-slate-800 text-white whitespace-nowrap">
+                <h2 class="font-bold uppercase tracking-wider text-sm mb-1">Cài đặt chi tiết</h2>
+            </div>
+            <div id="right-panel-body" class="p-4 flex-1 overflow-y-auto">
+                <!-- Cài đặt động -->
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Constants
+        const SPACING = 100; 
+        const COLS = 16;
+        const ROWS = 12;
+        const OFFSET = 40; 
+
+        // Icon SVG Definitions
+        const SchematicIcons = {
+            battery: `<svg width="32" height="32" viewBox="-20 -20 40 40"><line x1="-15" y1="0" x2="-4" y2="0" stroke="black" stroke-width="2" /><line x1="4" y1="0" x2="15" y2="0" stroke="black" stroke-width="2" /><line x1="-4" y1="-10" x2="-4" y2="10" stroke="black" stroke-width="1.5" /><line x1="4" y1="-5" x2="4" y2="5" stroke="black" stroke-width="3" /><text x="-8" y="-12" font-size="10" font-weight="bold" text-anchor="middle">+</text><text x="8" y="-12" font-size="12" font-weight="bold" text-anchor="middle">-</text></svg>`,
+            resistor: `<svg width="32" height="32" viewBox="-20 -20 40 40"><line x1="-15" y1="0" x2="-10" y2="0" stroke="black" stroke-width="2" /><line x1="10" y1="0" x2="15" y2="0" stroke="black" stroke-width="2" /><rect x="-10" y="-4" width="20" height="8" fill="white" stroke="black" stroke-width="2" /></svg>`,
+            lamp: `<svg width="32" height="32" viewBox="-20 -20 40 40"><line x1="-15" y1="0" x2="-8" y2="0" stroke="black" stroke-width="2" /><line x1="8" y1="0" x2="15" y2="0" stroke="black" stroke-width="2" /><circle cx="0" cy="0" r="8" fill="white" stroke="black" stroke-width="2" /><line x1="-5.6" y1="-5.6" x2="5.6" y2="5.6" stroke="black" stroke-width="2" /><line x1="-5.6" y1="5.6" x2="5.6" y2="-5.6" stroke="black" stroke-width="2" /></svg>`,
+            switch: `<svg width="32" height="32" viewBox="-20 -20 40 40"><line x1="-15" y1="0" x2="-8" y2="0" stroke="black" stroke-width="2" /><line x1="10" y1="0" x2="15" y2="0" stroke="black" stroke-width="2" /><circle cx="-8" cy="0" r="2" fill="black" /><circle cx="10" cy="0" r="2" fill="black" /><line x1="-8" y1="0" x2="10" y2="-10" stroke="black" stroke-width="2" /></svg>`,
+            ammeter: `<svg width="32" height="32" viewBox="-20 -20 40 40"><line x1="-15" y1="0" x2="-10" y2="0" stroke="black" stroke-width="2" /><line x1="10" y1="0" x2="15" y2="0" stroke="black" stroke-width="2" /><circle cx="0" cy="0" r="10" fill="white" stroke="black" stroke-width="2" /><text y="3.5" text-anchor="middle" font-size="10" font-weight="bold">A</text></svg>`,
+            voltmeter: `<svg width="32" height="32" viewBox="-20 -20 40 40"><line x1="-15" y1="0" x2="-10" y2="0" stroke="black" stroke-width="2" /><line x1="10" y1="0" x2="15" y2="0" stroke="black" stroke-width="2" /><circle cx="0" cy="0" r="10" fill="white" stroke="black" stroke-width="2" /><text y="3.5" text-anchor="middle" font-size="10" font-weight="bold">V</text></svg>`
+        };
+
+        const PALETTE = [
+            { id: 'battery', name: 'Nguồn điện', defaultVal: 12 },
+            { id: 'resistor', name: 'Điện trở', defaultVal: 10 },
+            { id: 'lamp', name: 'Bóng đèn', defaultVal: 10 },
+            { id: 'switch', name: 'Công tắc K' },
+            { id: 'ammeter', name: 'Ampe kế' },
+            { id: 'voltmeter', name: 'Vôn kế' },
+        ];
+
+        const createWire = (r1, c1, r2, c2) => ({
+            id: 'wire_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9),
+            type: 'wire', n1: {r: r1, c: c1}, n2: {r: r2, c: c2}, internalR: 0.001
+        });
+
+        // Global Application State
+        let state = {
+            components: [
+                createWire(3, 4, 3, 5), createWire(3, 5, 3, 6),
+                { id: 'bat1', type: 'battery', n1: {r:3, c:6}, n2: {r:3, c:7}, value: 12, internalR: 0.001 },
+                { id: 'sw1', type: 'switch', n1: {r:3, c:7}, n2: {r:3, c:8}, closed: false, label: 'K', internalR: 0.001 },
+                createWire(3, 8, 3, 9), createWire(3, 9, 4, 9), createWire(4, 9, 5, 9), createWire(5, 9, 5, 8),
+                { id: 'l1', type: 'lamp', n1: {r:5, c:8}, n2: {r:5, c:7}, value: 10, label: 'Đ2' },
+                { id: 'l2', type: 'lamp', n1: {r:5, c:7}, n2: {r:5, c:6}, value: 10, label: 'Đ1' },
+                createWire(5, 6, 5, 5), createWire(5, 5, 5, 4), createWire(5, 4, 4, 4), createWire(4, 4, 3, 4)
+            ],
+            history: [],
+            tool: 'select',
+            selectedIds: [],
+            drawingStart: null,
+            draggingType: null,
+            previewSeg: null,
+            scale: 1,
+            isLeftOpen: true,
+            isRightOpen: true,
+            selectionBox: null,
+            dragMultiStart: null,
+            
+            // Physics results
+            currents: {},
+            drops: {},
+            hasShort: false
+        };
+
+        const solveLinearSystem = (A, B) => {
+            const n = B.length;
+            if (n === 0) return [];
+            let M = [];
+            for (let i = 0; i < n; i++) M.push([...A[i], B[i]]);
+
+            for (let i = 0; i < n; i++) {
+                let maxEl = Math.abs(M[i][i]), maxRow = i;
+                for (let k = i + 1; k < n; k++) {
+                    if (Math.abs(M[k][i]) > maxEl) { maxEl = Math.abs(M[k][i]); maxRow = k; }
+                }
+                let tmp = M[maxRow]; M[maxRow] = M[i]; M[i] = tmp;
+
+                if (Math.abs(M[i][i]) < 1e-12) continue; 
+
+                for (let k = i + 1; k < n; k++) {
+                    let c = -M[k][i] / M[i][i];
+                    for (let j = i; j < n + 1; j++) {
+                        if (i === j) M[k][j] = 0;
+                        else M[k][j] += c * M[i][j];
+                    }
+                }
+            }
+
+            let x = new Array(n).fill(0);
+            for (let i = n - 1; i >= 0; i--) {
+                if (Math.abs(M[i][i]) < 1e-12) x[i] = 0;
+                else {
+                    x[i] = M[i][n] / M[i][i];
+                    for (let k = i - 1; k >= 0; k--) M[k][n] -= M[k][i] * x[i];
+                }
+            }
+            return x;
+        };
+
+        const simulateCircuit = (comps) => {
+            const activeNodes = new Set();
+            const getNodeKey = (n) => `${n.r},${n.c}`;
+            
+            comps.forEach(c => {
+                activeNodes.add(getNodeKey(c.n1));
+                activeNodes.add(getNodeKey(c.n2));
+            });
+            
+            const nodeMap = Array.from(activeNodes);
+            const numNodes = nodeMap.length;
+            if (numNodes === 0) return { voltages: {}, currents: {}, drops: {}, hasShort: false };
+
+            const S = numNodes - 1; 
+            let A = Array(S).fill(0).map(() => Array(S).fill(0));
+            let Z = Array(S).fill(0);
+
+            for (let i = 0; i < S; i++) A[i][i] += 1e-9;
+
+            const getMatrixIdx = (k) => nodeMap.indexOf(k) - 1;
+
+            const addConductance = (n1Key, n2Key, G, I_inj = 0) => {
+                const idx1 = getMatrixIdx(n1Key);
+                const idx2 = getMatrixIdx(n2Key);
+                if (idx1 >= 0) { A[idx1][idx1] += G; Z[idx1] += I_inj; }
+                if (idx2 >= 0) { A[idx2][idx2] += G; Z[idx2] -= I_inj; }
+                if (idx1 >= 0 && idx2 >= 0) { A[idx1][idx2] -= G; A[idx2][idx1] -= G; }
+            };
+
+            comps.forEach(c => {
+                let G = 0; let I_inj = 0;
+                const k1 = getNodeKey(c.n1); const k2 = getNodeKey(c.n2);
+                
+                const internalR = c.internalR !== undefined ? Number(c.internalR) : 0.001;
+
+                if (c.type === 'wire' || c.type === 'ammeter' || (c.type === 'switch' && c.closed)) {
+                    G = 1 / Math.max(1e-6, internalR); 
+                } else if (c.type === 'switch' && !c.closed) {
+                    G = 1e-9;   
+                } else if (c.type === 'voltmeter') {
+                    G = 1e-9;   
+                } else if (c.type === 'resistor' || c.type === 'lamp') {
+                    G = 1 / Math.max(1e-6, Number(c.value || 0)); 
+                } else if (c.type === 'battery') {
+                    const V = Number(c.value || 12);
+                    G = 1 / Math.max(1e-6, internalR); 
+                    I_inj = V * G; 
+                }
+                
+                addConductance(k1, k2, G, I_inj);
+            });
+
+            const X = solveLinearSystem(A, Z);
+            const voltages = {};
+            nodeMap.forEach((key, idx) => voltages[key] = (idx === 0) ? 0 : X[idx - 1]);
+
+            const currents = {}; const drops = {}; let hasShort = false;
+
+            comps.forEach(c => {
+                const v1 = voltages[getNodeKey(c.n1)] || 0;
+                const v2 = voltages[getNodeKey(c.n2)] || 0;
+                const v_drop = v1 - v2;
+                drops[c.id] = v_drop;
+                
+                let I = 0;
+                const internalR = c.internalR !== undefined ? Number(c.internalR) : 0.001;
+
+                if (c.type === 'wire' || c.type === 'ammeter' || (c.type === 'switch' && c.closed)) {
+                    I = v_drop / Math.max(1e-6, internalR);
+                } else if (c.type === 'resistor' || c.type === 'lamp') {
+                    I = v_drop / Math.max(1e-6, Number(c.value || 0));
+                } else if (c.type === 'battery') {
+                    const V = Number(c.value || 12);
+                    I = (V - v_drop) / Math.max(1e-6, internalR); 
+                }
+                
+                if (Math.abs(I) > 100 && c.type === 'battery') hasShort = true;
+                currents[c.id] = I;
+            });
+
+            return { voltages, currents, drops, hasShort };
+        };
+
+        function runSimulation() {
+            const sim = simulateCircuit(state.components);
+            state.currents = sim.currents;
+            state.drops = sim.drops;
+            state.hasShort = sim.hasShort;
+        }
+
+        function updateComps(newCompsFunc) {
+            const newComps = typeof newCompsFunc === 'function' ? newCompsFunc(state.components) : newCompsFunc;
+            state.history.push(JSON.parse(JSON.stringify(state.components)));
+            if (state.history.length > 20) state.history.shift();
+            state.components = newComps;
+            updateApp();
+        }
+
+        function handleUndo() {
+            if (state.history.length === 0) return;
+            const prev = state.history.pop();
+            state.components = prev;
+            state.selectedIds = [];
+            updateApp();
+        }
+
+        // Thay đổi công cụ
+        function setTool(t) {
+            state.tool = t;
+            state.selectedIds = [];
+            updateApp();
+        }
+
+        // Đóng mở Tab
+        function toggleLeft() {
+            state.isLeftOpen = !state.isLeftOpen;
+            document.getElementById('left-sidebar').style.width = state.isLeftOpen ? '16rem' : '0';
+            document.getElementById('left-content').style.opacity = state.isLeftOpen ? '1' : '0';
+            document.getElementById('left-toggle-icon').innerText = state.isLeftOpen ? '◀' : '▶';
+        }
+
+        function toggleRight() {
+            state.isRightOpen = !state.isRightOpen;
+            document.getElementById('right-sidebar').style.width = state.isRightOpen ? '18rem' : '0';
+            document.getElementById('right-content').style.opacity = state.isRightOpen ? '1' : '0';
+            document.getElementById('right-toggle-icon').innerText = state.isRightOpen ? '▶' : '◀';
+        }
+
+        function changeScale(delta) {
+            state.scale = Math.max(0.5, Math.min(2.5, state.scale + delta));
+            updateApp();
+        }
+
+        function getSmartText(offsetX, offsetY, text1, text2, cls, size, explicitAnchor) {
+            let anchor = explicitAnchor || "middle";
+            if (!explicitAnchor) {
+                if (offsetX < -10) anchor = "end";     
+                else if (offsetX > 10) anchor = "start"; 
+            }
+            
+            if (text2) {
+                return `
+                <g transform="translate(${offsetX}, ${offsetY})">
+                    <text y="-8" text-anchor="${anchor}" alignment-baseline="middle" font-size="${size}" font-weight="bold" stroke="white" stroke-width="4" stroke-linejoin="round" class="font-serif">${text1}</text>
+                    <text y="-8" text-anchor="${anchor}" alignment-baseline="middle" font-size="${size}" font-weight="bold" class="font-serif ${cls}">${text1}</text>
+                    <text y="8" text-anchor="${anchor}" alignment-baseline="middle" font-size="${size}" font-weight="bold" stroke="white" stroke-width="4" stroke-linejoin="round" class="font-serif">${text2}</text>
+                    <text y="8" text-anchor="${anchor}" alignment-baseline="middle" font-size="${size}" font-weight="bold" class="font-serif ${cls}">${text2}</text>
+                </g>`;
+            } else {
+                return `
+                <g transform="translate(${offsetX}, ${offsetY})">
+                    <text text-anchor="${anchor}" alignment-baseline="middle" font-size="${size}" font-weight="bold" stroke="white" stroke-width="4" stroke-linejoin="round" class="font-serif">${text1}</text>
+                    <text text-anchor="${anchor}" alignment-baseline="middle" font-size="${size}" font-weight="bold" class="font-serif ${cls}">${text1}</text>
+                </g>`;
+            }
+        }
+
+        function renderSVG() {
+            let svgHTML = '';
+            
+            // Vẽ hộp chọn vùng (Marquee)
+            if (state.selectionBox) {
+                const minX = Math.min(state.selectionBox.x1, state.selectionBox.x2);
+                const minY = Math.min(state.selectionBox.y1, state.selectionBox.y2);
+                const width = Math.abs(state.selectionBox.x2 - state.selectionBox.x1);
+                const height = Math.abs(state.selectionBox.y2 - state.selectionBox.y1);
+                svgHTML += `<rect x="${minX}" y="${minY}" width="${width}" height="${height}" fill="rgba(59, 130, 246, 0.1)" stroke="#3b82f6" stroke-width="2" stroke-dasharray="4 4" pointer-events="none" />`;
+            }
+
+            // Vẽ Bóng mờ khi Kéo thả (Preview)
+            if (state.previewSeg && state.draggingType) {
+                svgHTML += `<g opacity="0.4" pointer-events="none">
+                    ${renderSingleComponent({
+                        id: 'preview', type: state.draggingType,
+                        n1: state.previewSeg.n1, n2: state.previewSeg.n2,
+                        value: PALETTE.find(p => p.id === state.draggingType)?.defaultVal, label: ''
+                    }, true)}
+                </g>`;
+            }
+
+            // Vẽ tất cả linh kiện
+            state.components.forEach(c => {
+                svgHTML += renderSingleComponent(c, false);
+            });
+
+            // Điểm bắt đầu vẽ dây
+            if (state.drawingStart && state.tool === 'wire') {
+                svgHTML += `<circle cx="${state.drawingStart.c * SPACING + OFFSET}" cy="${state.drawingStart.r * SPACING + OFFSET}" r="5" fill="#ef4444" />`;
+            }
+
+            document.getElementById('svg-content').innerHTML = svgHTML;
+            
+            // Cập nhật thuộc tính SVG chính
+            const svgEl = document.getElementById('main-svg');
+            const w = (COLS * SPACING + OFFSET * 2) * state.scale;
+            const h = (ROWS * SPACING + OFFSET * 2) * state.scale;
+            svgEl.setAttribute('width', w);
+            svgEl.setAttribute('height', h);
+            svgEl.setAttribute('viewBox', `0 0 ${COLS * SPACING + OFFSET * 2} ${ROWS * SPACING + OFFSET * 2}`);
+        }
+
+        function renderSingleComponent(c, isPreview) {
+            const x1 = c.n1.c * SPACING + OFFSET; const y1 = c.n1.r * SPACING + OFFSET;
+            const x2 = c.n2.c * SPACING + OFFSET; const y2 = c.n2.r * SPACING + OFFSET;
+            
+            const mx = (x1 + x2) / 2; const my = (y1 + y2) / 2;
+            const dx = x2 - x1; const dy = y2 - y1;
+            const length = Math.sqrt(dx*dx + dy*dy);
+            const angle = Math.atan2(dy, dx) * (180 / Math.PI);
+            
+            const nx = -dy / length; const ny = dx / length;
+            const ux = dx / length; const uy = dy / length;
+
+            const I = state.currents[c.id] || 0; 
+            const U = state.drops[c.id] || 0;
+            const absI = Math.abs(I); const absU = Math.abs(U);
+            const showArrow = absI > 0.001;
+            const isReversed = I < 0; 
+            const isSelected = state.selectedIds.includes(c.id);
+
+            const labelX = nx * 38; const labelY = ny * 38; 
+            const statsX = -nx * 38; const statsY = -ny * 38;
+
+            let innerHTML = '';
+            
+            // Vẽ hộp chọn bao quanh nếu đang được chọn
+            if (isSelected) {
+                innerHTML += `<rect x="${-length/2 - 4}" y="-22" width="${length + 8}" height="44" fill="none" stroke="#3b82f6" stroke-width="2" stroke-dasharray="4" rx="4" />`;
+            }
+
+            innerHTML += `<g stroke="black" stroke-linecap="round" stroke-linejoin="round">`;
+            
+            if (c.type === 'wire') innerHTML += `<line x1="${-length/2}" y1="0" x2="${length/2}" y2="0" stroke-width="3" />`;
+            if (c.type === 'battery') innerHTML += `
+                <line x1="${-length/2}" y1="0" x2="-4" y2="0" stroke-width="3" />
+                <line x1="4" y1="0" x2="${length/2}" y2="0" stroke-width="3" />
+                <line x1="-4" y1="-14" x2="-4" y2="14" stroke-width="1.5" /> 
+                <line x1="4" y1="-7" x2="4" y2="7" stroke-width="5" />`;
+            if (c.type === 'resistor') innerHTML += `
+                <line x1="${-length/2}" y1="0" x2="-15" y2="0" stroke-width="3" />
+                <line x1="15" y1="0" x2="${length/2}" y2="0" stroke-width="3" />
+                <rect x="-15" y="-6" width="30" height="12" fill="white" stroke-width="3" />`;
+            if (c.type === 'lamp') {
+                innerHTML += `
+                <line x1="${-length/2}" y1="0" x2="-12" y2="0" stroke-width="3" />
+                <line x1="12" y1="0" x2="${length/2}" y2="0" stroke-width="3" />`;
+                if (absI > 0.001 && !isPreview) innerHTML += `<circle cx="0" cy="0" r="18" fill="rgba(253, 224, 71, 0.6)" stroke="none" />`;
+                innerHTML += `
+                <circle cx="0" cy="0" r="12" fill="white" stroke-width="3" />
+                <line x1="-8.4" y1="-8.4" x2="8.4" y2="8.4" stroke-width="3" />
+                <line x1="-8.4" y1="8.4" x2="8.4" y2="-8.4" stroke-width="3" />`;
+            }
+            if (c.type === 'switch') innerHTML += `
+                <line x1="${-length/2}" y1="0" x2="-12" y2="0" stroke-width="3" />
+                <line x1="14" y1="0" x2="${length/2}" y2="0" stroke-width="3" />
+                <circle cx="-12" cy="0" r="3" fill="black" stroke="none" />
+                <circle cx="14" cy="0" r="3" fill="black" stroke="none" />
+                <line x1="-12" y1="0" x2="14" y2="${c.closed ? 0 : -14}" stroke-width="3" style="transition: all 0.2s" />`;
+            if (c.type === 'ammeter' || c.type === 'voltmeter') innerHTML += `
+                <line x1="${-length/2}" y1="0" x2="-16" y2="0" stroke-width="3" />
+                <line x1="16" y1="0" x2="${length/2}" y2="0" stroke-width="3" />
+                <circle cx="0" cy="0" r="16" fill="white" stroke-width="3" />
+                <text y="2" text-anchor="middle" alignment-baseline="middle" font-size="16" font-weight="bold" class="font-serif fill-black stroke-none">${c.type === 'ammeter' ? 'A' : 'V'}</text>`;
+            
+            innerHTML += `</g>`;
+
+            // Hiệu ứng tia dòng điện
+            if (showArrow && !isPreview) {
+                innerHTML += `<line x1="${-length/2}" y1="0" x2="${length/2}" y2="0" stroke="#ef4444" stroke-width="2" stroke-dasharray="4 8" style="animation: ${isReversed ? 'current-flow-rev' : 'current-flow'} 0.6s linear infinite" pointer-events="none" />`;
+            }
+
+            let textLayer = '';
+            if (!isPreview) {
+                if (c.type === 'battery') {
+                    textLayer += getSmartText(-16*ux + 22*nx, -16*uy + 22*ny, '+', null, 'fill-black', 16, 'middle');
+                    textLayer += getSmartText(16*ux + 22*nx, 16*uy + 22*ny, '-', null, 'fill-black', 20, 'middle');
+                }
+                if (c.type === 'ammeter' || c.type === 'voltmeter') {
+                    textLayer += getSmartText(statsX, statsY, c.type === 'ammeter' ? `${absI.toFixed(2)}A` : `${absU.toFixed(1)}V`, null, 'fill-blue-700', 14);
+                }
+
+                const labelText = c.label || '';
+                let topText = labelText;
+                if (c.type === 'battery') topText = labelText ? `${labelText} (${c.value}V)` : `${c.value}V`;
+                else if (['resistor', 'lamp'].includes(c.type)) topText = labelText ? `${labelText} (${c.value}Ω)` : `${c.value}Ω`;
+                else if (c.type === 'switch') topText = labelText;
+
+                const hasStats = ['battery', 'resistor', 'lamp'].includes(c.type);
+                
+                if (topText) textLayer += getSmartText(labelX, labelY, topText, null, 'fill-black', 14);
+                if (hasStats) textLayer += getSmartText(statsX, statsY, `U=${absU.toFixed(1)}V`, `I=${absI.toFixed(2)}A`, 'fill-blue-700', 13);
+            }
+
+            return `
+            <g transform="translate(${mx}, ${my})" data-id="${c.id}" class="comp-group ${(!isPreview && (state.tool === 'select' || state.tool === 'erase')) ? 'cursor-pointer' : ''}">
+                <g transform="rotate(${angle})">
+                    <!-- Hitbox vô hình để dễ click -->
+                    <line x1="${-length/2}" y1="0" x2="${length/2}" y2="0" stroke="transparent" stroke-width="30" />
+                    ${innerHTML}
+                </g>
+                ${textLayer}
+            </g>`;
+        }
+
+        function updateRightPanel() {
+            const panel = document.getElementById('right-panel-body');
+            
+            if (state.selectedIds.length === 0) {
+                panel.innerHTML = `<div class="text-center text-slate-400 mt-10 text-sm px-4">
+                    <span class="text-4xl mb-4 block opacity-50">👆</span>
+                    Nhấp hoặc quét vùng để chọn linh kiện cần chỉnh sửa.
+                </div>`;
+                return;
+            }
+
+            if (state.selectedIds.length > 1) {
+                panel.innerHTML = `<div class="space-y-6">
+                    <div class="bg-blue-50 text-blue-800 p-4 rounded-lg font-bold text-center border border-blue-200 shadow-sm">
+                        <div class="text-3xl mb-2">📦</div>
+                        Đã chọn ${state.selectedIds.length} linh kiện
+                    </div>
+                    <div class="text-xs text-slate-500 text-center">Bạn có thể kéo thả để di chuyển cả cụm.</div>
+                    <button onclick="deleteSelected()" class="w-full py-3 bg-white hover:bg-rose-50 text-rose-600 font-bold border-2 border-rose-200 rounded-lg transition-colors mt-4">
+                        🗑️ Xóa tất cả đã chọn
+                    </button>
+                </div>`;
+                return;
+            }
+
+            const slot = state.components.find(c => c.id === state.selectedIds[0]);
+            if (!slot) return;
+
+            let html = `<div class="space-y-6">
+                <div class="flex items-center gap-3 pb-3 border-b border-slate-100">
+                    <div class="flex items-center justify-center w-8 h-8 scale-150">
+                        ${SchematicIcons[slot.type] || ''}
+                    </div>
+                    <h3 class="font-bold text-lg text-slate-800 uppercase ml-2">${PALETTE.find(t => t.id === slot.type)?.name || 'Dây dẫn'}</h3>
+                </div>`;
+
+            if (slot.type !== 'wire') {
+                html += `<button onclick="rotateSelected()" class="w-full py-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded font-bold text-slate-700 flex justify-center items-center gap-2 transition-colors">
+                    <span class="text-blue-500">🔄</span> Đổi hướng (Xoay 90°)
+                </button>`;
+            }
+
+            if (['lamp', 'resistor', 'switch'].includes(slot.type)) {
+                html += `<div>
+                    <label class="block text-xs font-bold text-slate-500 uppercase mb-1">Tên ký hiệu</label>
+                    <input type="text" value="${slot.label || ''}" oninput="updateProp('label', this.value)" class="w-full p-2 border border-slate-300 rounded outline-none font-bold focus:border-blue-500" />
+                </div>`;
+            }
+
+            if (['battery', 'resistor', 'lamp'].includes(slot.type)) {
+                const labelTxt = slot.type === 'battery' ? 'Suất điện động E (Volt)' : 'Điện trở R (Ohm)';
+                html += `<div>
+                    <label class="block text-xs font-bold text-slate-500 uppercase mb-1">${labelTxt}</label>
+                    <input type="number" min="0" value="${slot.value}" oninput="updateProp('value', Number(this.value))" class="w-full p-2 border border-slate-300 rounded font-mono text-lg outline-none focus:border-blue-500" />
+                </div>`;
+            }
+
+            if (['battery', 'wire', 'switch', 'ammeter'].includes(slot.type)) {
+                html += `<div>
+                    <label class="block text-xs font-bold text-slate-500 uppercase mb-1">Điện trở trong r (Ohm)</label>
+                    <input type="number" min="0" step="0.1" value="${slot.internalR}" oninput="updateProp('internalR', Number(this.value))" class="w-full p-2 border border-slate-300 rounded font-mono text-lg outline-none focus:border-blue-500" />
+                </div>`;
+            }
+
+            if (slot.type === 'switch') {
+                html += `<button onclick="updateProp('closed', ${!slot.closed})" class="w-full py-3 rounded font-bold text-white transition-colors shadow-sm ${slot.closed ? 'bg-rose-500 hover:bg-rose-600' : 'bg-emerald-500 hover:bg-emerald-600'}">
+                    ${slot.closed ? "Ngắt công tắc (Mở K)" : "Đóng công tắc (Đóng K)"}
+                </button>`;
+            }
+
+            html += `<div class="bg-slate-50 border border-slate-200 p-4 rounded shadow-inner mt-6">
+                <h4 class="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">Số đo Thực tế</h4>
+                <div class="flex justify-between items-end mb-2">
+                    <span class="text-sm font-bold text-slate-700">Dòng điện (I)</span>
+                    <span class="font-mono text-xl text-black font-bold">${Math.abs(state.currents[slot.id] || 0).toFixed(2)} <span class="text-sm">A</span></span>
+                </div>
+                <div class="flex justify-between items-end">
+                    <span class="text-sm font-bold text-slate-700">Điện áp (U)</span>
+                    <span class="font-mono text-xl text-black font-bold">${Math.abs(state.drops[slot.id] || 0).toFixed(2)} <span class="text-sm">V</span></span>
+                </div>
+            </div>`;
+
+            html += `<button onclick="deleteSelected()" class="w-full py-2 bg-white hover:bg-rose-50 text-rose-600 font-bold border-2 border-rose-100 rounded transition-colors mt-4">
+                🗑️ Xóa bỏ
+            </button></div>`;
+
+            panel.innerHTML = html;
+        }
+
+        // UI Action Handlers
+        window.updateProp = function(prop, val) {
+            if (state.selectedIds.length !== 1) return;
+            const id = state.selectedIds[0];
+            updateComps(prev => prev.map(c => c.id === id ? { ...c, [prop]: val } : c));
+        };
+
+        window.rotateSelected = function() {
+            if (state.selectedIds.length !== 1) return;
+            const id = state.selectedIds[0];
+            updateComps(prev => prev.map(c => {
+                if (c.id !== id || c.type === 'wire') return c;
+                const isHorizontal = c.n1.r === c.n2.r;
+                const span = Math.max(Math.abs(c.n2.r - c.n1.r), Math.abs(c.n2.c - c.n1.c));
+                let newN2 = isHorizontal ? { r: Math.min(ROWS - 1, c.n1.r + span), c: c.n1.c } : { r: c.n1.r, c: Math.min(COLS - 1, c.n1.c + span) }; 
+                return { ...c, n2: newN2 };
+            }));
+        };
+
+        window.deleteSelected = function() {
+            updateComps(prev => prev.filter(c => !state.selectedIds.includes(c.id)));
+            state.selectedIds = [];
+            updateApp();
+        };
+
+        function updateApp() {
+            runSimulation();
+            
+            // Cập nhật giao diện tĩnh
+            document.getElementById('btn-undo').disabled = state.history.length === 0;
+            document.getElementById('btn-undo').classList.toggle('opacity-50', state.history.length === 0);
+            
+            document.getElementById('btn-tool-select').className = `py-2 px-1 rounded flex flex-col items-center gap-1 border-2 ${state.tool === 'select' ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-slate-100 hover:bg-slate-50 text-slate-600'}`;
+            document.getElementById('btn-tool-wire').className = `py-2 px-1 rounded flex flex-col items-center gap-1 border-2 ${state.tool === 'wire' ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-slate-100 hover:bg-slate-50 text-slate-600'}`;
+            
+            document.getElementById('zoom-label').innerText = Math.round(state.scale * 100) + '%';
+            document.getElementById('short-circuit-warning').style.display = state.hasShort ? 'block' : 'none';
+
+            renderSVG();
+            updateRightPanel();
+        }
+
+        function getGridPos(clientX, clientY) {
+            const svg = document.getElementById('main-svg');
+            const rect = svg.getBoundingClientRect();
+            const x = (clientX - rect.left) / state.scale;
+            const y = (clientY - rect.top) / state.scale;
+            
+            let c = Math.round((x - OFFSET) / SPACING);
+            let r = Math.round((y - OFFSET) / SPACING);
+            c = Math.max(0, Math.min(COLS - 1, c));
+            r = Math.max(0, Math.min(ROWS - 1, r));
+            return { r, c };
+        }
+
+        function getSvgPos(clientX, clientY) {
+            const svg = document.getElementById('main-svg');
+            const rect = svg.getBoundingClientRect();
+            return { x: (clientX - rect.left) / state.scale, y: (clientY - rect.top) / state.scale };
+        }
+
+        // Main SVG Pointer Events
+        const svgElement = document.getElementById('main-svg');
+        
+        svgElement.addEventListener('pointerdown', (e) => {
+            const clientX = e.clientX || (e.touches && e.touches[0].clientX);
+            const clientY = e.clientY || (e.touches && e.touches[0].clientY);
+            
+            const compGroup = e.target.closest('.comp-group');
+            
+            if (state.tool === 'wire') {
+                state.drawingStart = getGridPos(clientX, clientY);
+                updateApp();
+            } else if (state.tool === 'select') {
+                if (compGroup) {
+                    // Clicked on a component
+                    const id = compGroup.dataset.id;
+                    if (e.shiftKey) {
+                        if (state.selectedIds.includes(id)) state.selectedIds = state.selectedIds.filter(i => i !== id);
+                        else state.selectedIds.push(id);
+                    } else {
+                        if (!state.selectedIds.includes(id)) state.selectedIds = [id];
+                        state.dragMultiStart = getGridPos(clientX, clientY);
+                    }
+                } else {
+                    // Clicked empty space
+                    const pos = getSvgPos(clientX, clientY);
+                    state.selectionBox = { x1: pos.x, y1: pos.y, x2: pos.x, y2: pos.y };
+                    state.selectedIds = [];
+                }
+                updateApp();
+            }
+        });
+
+        svgElement.addEventListener('pointermove', (e) => {
+            const clientX = e.clientX || (e.touches && e.touches[0].clientX);
+            const clientY = e.clientY || (e.touches && e.touches[0].clientY);
+
+            if (state.drawingStart && state.tool === 'wire') {
+                const { r, c } = getGridPos(clientX, clientY);
+                if (Math.abs(r - state.drawingStart.r) + Math.abs(c - state.drawingStart.c) >= 1) {
+                    const nextR = state.drawingStart.r + (r !== state.drawingStart.r ? Math.sign(r - state.drawingStart.r) : 0);
+                    const nextC = state.drawingStart.c + (c !== state.drawingStart.c && r === state.drawingStart.r ? Math.sign(c - state.drawingStart.c) : 0);
+                    const n1 = { ...state.drawingStart }; const n2 = { r: nextR, c: nextC };
+                    
+                    const existing = state.components.find(comp => 
+                        (comp.n1.r === n1.r && comp.n1.c === n1.c && comp.n2.r === n2.r && comp.n2.c === n2.c) ||
+                        (comp.n1.r === n2.r && comp.n1.c === n2.c && comp.n2.r === n1.r && comp.n2.c === n1.c)
+                    );
+                    if (!existing) {
+                        state.components.push({ id: 'wire_' + Date.now() + Math.random(), type: 'wire', n1, n2, internalR: 0.001 });
+                    }
+                    state.drawingStart = n2;
+                    updateApp();
+                }
+            } else if (state.selectionBox && state.tool === 'select') {
+                const pos = getSvgPos(clientX, clientY);
+                state.selectionBox.x2 = pos.x;
+                state.selectionBox.y2 = pos.y;
+                updateApp();
+            } else if (state.dragMultiStart && state.tool === 'select') {
+                const { r, c } = getGridPos(clientX, clientY);
+                const dr = r - state.dragMultiStart.r;
+                const dc = c - state.dragMultiStart.c;
+                
+                if (dr !== 0 || dc !== 0) {
+                    let canMove = true;
+                    state.components.forEach(comp => {
+                        if (state.selectedIds.includes(comp.id)) {
+                            if (comp.n1.r + dr < 0 || comp.n1.r + dr >= ROWS || comp.n1.c + dc < 0 || comp.n1.c + dc >= COLS ||
+                                comp.n2.r + dr < 0 || comp.n2.r + dr >= ROWS || comp.n2.c + dc < 0 || comp.n2.c + dc >= COLS) {
+                                canMove = false;
+                            }
+                        }
+                    });
+
+                    if (canMove) {
+                        state.components = state.components.map(comp => 
+                            state.selectedIds.includes(comp.id) 
+                            ? { ...comp, n1: { r: comp.n1.r + dr, c: comp.n1.c + dc }, n2: { r: comp.n2.r + dr, c: comp.n2.c + dc } }
+                            : comp
+                        );
+                        state.dragMultiStart = { r, c };
+                        updateApp();
+                    }
+                }
+            }
+        });
+
+        function handlePointerUp() {
+            state.drawingStart = null;
+            state.dragMultiStart = null;
+
+            if (state.selectionBox) {
+                const minX = Math.min(state.selectionBox.x1, state.selectionBox.x2);
+                const maxX = Math.max(state.selectionBox.x1, state.selectionBox.x2);
+                const minY = Math.min(state.selectionBox.y1, state.selectionBox.y2);
+                const maxY = Math.max(state.selectionBox.y1, state.selectionBox.y2);
+
+                const selected = state.components.filter(c => {
+                    const x1 = c.n1.c * SPACING + OFFSET;
+                    const y1 = c.n1.r * SPACING + OFFSET;
+                    const x2 = c.n2.c * SPACING + OFFSET;
+                    const y2 = c.n2.r * SPACING + OFFSET;
+                    return (x1 >= minX && x1 <= maxX && y1 >= minY && y1 <= maxY) &&
+                           (x2 >= minX && x2 <= maxX && y2 >= minY && y2 <= maxY);
+                }).map(c => c.id);
+
+                if (selected.length > 0) state.selectedIds = selected;
+                state.selectionBox = null;
+                updateApp();
+            }
+        }
+
+        svgElement.addEventListener('pointerup', handlePointerUp);
+        svgElement.addEventListener('pointerleave', handlePointerUp);
+
+        // Keyboard
+        function handleKeyDown(e) {
+            if ((e.key === 'Delete' || e.key === 'Backspace') && state.selectedIds.length > 0) {
+                // Đảm bảo không xoá nhầm khi đang gõ text input
+                if (e.target.tagName !== 'INPUT') {
+                    deleteSelected();
+                }
+            }
+            if ((e.ctrlKey || e.metaKey) && e.key === 'z') {
+                handleUndo();
+            }
+        }
+
+        // Drag & Drop
+        window.handleDragStart = function(e, type) {
+            e.dataTransfer.setData('type', type);
+            state.draggingType = type;
+            state.tool = 'select';
+        };
+
+        window.handleDragEnd = function() {
+            state.draggingType = null;
+            state.previewSeg = null;
+            updateApp();
+        };
+
+        window.handleDragOver = function(e) {
+            e.preventDefault();
+            if (!state.draggingType) return;
+            
+            const rect = svgElement.getBoundingClientRect();
+            const clientX = e.clientX || (e.touches && e.touches[0].clientX);
+            const clientY = e.clientY || (e.touches && e.touches[0].clientY);
+            const x = (clientX - rect.left) / state.scale - OFFSET;
+            const y = (clientY - rect.top) / state.scale - OFFSET;
+            
+            const cFloat = Math.max(0, Math.min(COLS - 1, x / SPACING));
+            const rFloat = Math.max(0, Math.min(ROWS - 1, y / SPACING));
+            
+            const c = Math.round(cFloat); const r = Math.round(rFloat);
+            const distToCol = Math.abs(cFloat - c); const distToRow = Math.abs(rFloat - r);
+            
+            let n1, n2;
+            if (distToCol > distToRow) {
+                const startC = Math.min(COLS - 2, Math.floor(cFloat));
+                n1 = { r, c: startC }; n2 = { r, c: startC + 1 };
+            } else {
+                const startR = Math.min(ROWS - 2, Math.floor(rFloat));
+                n1 = { r: startR, c }; n2 = { r: startR + 1, c };
+            }
+            
+            if (!state.previewSeg || state.previewSeg.n1.r !== n1.r || state.previewSeg.n1.c !== n1.c || state.previewSeg.n2.r !== n2.r || state.previewSeg.n2.c !== n2.c) {
+                state.previewSeg = { n1, n2 };
+                updateApp();
+            }
+        };
+
+        window.handleDragLeave = function(e) {
+             state.previewSeg = null;
+             updateApp();
+        }
+
+        window.handleDrop = function(e) {
+            e.preventDefault();
+            const type = e.dataTransfer.getData('type') || state.draggingType;
+            if (!type || !state.previewSeg) {
+                state.draggingType = null; state.previewSeg = null; return;
+            }
+
+            const { n1, n2 } = state.previewSeg;
+            const defVal = PALETTE.find(p => p.id === type)?.defaultVal || 0;
+            
+            updateComps(prev => {
+                // Thay thế đè lên dây cũ nếu trùng
+                const filtered = prev.filter(comp => {
+                    const isOverlap = (comp.n1.r === n1.r && comp.n1.c === n1.c && comp.n2.r === n2.r && comp.n2.c === n2.c) ||
+                                      (comp.n1.r === n2.r && comp.n1.c === n2.c && comp.n2.r === n1.r && comp.n2.c === n1.c);
+                    return !isOverlap;
+                });
+
+                return [...filtered, {
+                    id: 'comp_' + Date.now(),
+                    type, n1, n2, value: defVal, internalR: 0, 
+                    label: type === 'lamp' ? 'Đ1' : type === 'resistor' ? 'R' : type === 'switch' ? 'K' : '',
+                    closed: false
+                }];
+            });
+            
+            state.draggingType = null; state.previewSeg = null; state.tool = 'select';
+            updateApp();
+        };
+
+        window.onload = function() {
+            // Render Palette
+            const paletteEl = document.getElementById('palette-container');
+            PALETTE.forEach(item => {
+                paletteEl.innerHTML += `
+                <div draggable="true" ondragstart="handleDragStart(event, '${item.id}')" ondragend="handleDragEnd()"
+                    class="w-full flex items-center gap-3 p-3 bg-white border border-slate-200 rounded-lg cursor-grab active:cursor-grabbing hover:border-blue-400 hover:shadow-md transition-all whitespace-nowrap">
+                    <div class="flex items-center justify-center w-8 h-8">
+                        ${SchematicIcons[item.id] || ''}
+                    </div>
+                    <span class="font-bold text-sm text-slate-700">${item.name}</span>
+                </div>`;
+            });
+
+            // Initial Render
+            updateApp();
+        };
+    </script>
+</body>
+</html>
